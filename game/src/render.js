@@ -1,0 +1,335 @@
+// The three.js stage: builds the stadium and the actors, choreographs the
+// cameras (title wide, broadcast aim view, flight follow, celebration and
+// full-time orbit), and animates every kick the rules module has resolved —
+// run-up, strike, ball flight, the keeper's dive and the verdict settle.
+
+import {
+  CLUB_AWAY,
+  CLUB_HOME,
+  GOAL_HEIGHT,
+  GOAL_WIDTH,
+  KEEPER_KIT,
+  SPOT_DISTANCE,
+} from './config.js';
+import { GOAL_Z, buildStadium } from './stadium.js';
+import {
+  makeBall,
+  makeFootballer,
+  makeBlobShadow,
+  poseCelebrate,
+  poseIdle,
+  poseKeeperDive,
+  poseKeeperReady,
+  poseRun,
+  poseStrike,
+} from './players.js';
+import { RESULT_GOAL, RESULT_SAVED } from './world.js';
+
+const SPOT = { x: 0, z: GOAL_Z + SPOT_DISTANCE };
+const RUNUP_START_Z = SPOT.z + 4.6;
+const FLIGHT_SECONDS = 0.42;
+const VERDICT_SECONDS = 1.5;
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+function easeOut(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+export function createStage(canvas, hud) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 500);
+  const stadium = buildStadium(scene);
+
+  const shooter = makeFootballer(CLUB_HOME);
+  const keeper = makeFootballer(KEEPER_KIT, { keeper: true });
+  const ballKit = makeBall();
+  scene.add(shooter.group, keeper.group, ballKit.group);
+  const shooterShadow = makeBlobShadow(0.5);
+  const keeperShadow = makeBlobShadow(0.55);
+  scene.add(shooterShadow, keeperShadow);
+
+  const goldMates = [];
+  for (let i = 0; i < 4; i += 1) {
+    const mate = makeFootballer(CLUB_HOME);
+    scene.add(mate.group, makeBlobShadow(0.5));
+    goldMates.push(mate);
+  }
+  const azulLine = [];
+  for (let i = 0; i < 5; i += 1) {
+    const player = makeFootballer(CLUB_AWAY);
+    scene.add(player.group, makeBlobShadow(0.5));
+    azulLine.push(player);
+  }
+
+  const camGoal = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+  let camMode = 'aim';
+  let frozen = false;
+  const anim = { mode: 'idle', t: 0, kick: null, onSettled: null, verdictFired: false };
+  const ballFlight = { from: new THREE.Vector3(), to: new THREE.Vector3(), contact: new THREE.Vector3() };
+
+  function placeForAim() {
+    shooter.group.position.set(0, 0, RUNUP_START_Z);
+    shooter.group.rotation.set(0, Math.PI, 0);
+    keeper.group.position.set(0, 0, GOAL_Z + 0.3);
+    keeper.group.rotation.set(0, 0, 0);
+    ballKit.group.scale.setScalar(1);
+    ballKit.group.position.set(SPOT.x, 0.11, SPOT.z);
+    goldMates.forEach((mate, i) => {
+      mate.group.position.set(-4.5 + i * 3, 0, SPOT.z + 7.5 + (i % 2) * 1.6);
+      mate.group.rotation.set(0, Math.PI, 0);
+    });
+    azulLine.forEach((player, i) => {
+      player.group.position.set(14 + (i % 3) * 2.2, 0, -18 - Math.floor(i / 3) * 2.4);
+      player.group.rotation.set(0, -Math.PI / 2, 0);
+    });
+  }
+  placeForAim();
+
+  function desiredCamera(elapsed) {
+    switch (camMode) {
+      case 'title':
+        return { pos: [24, 13, 30], target: [0, 0.5, -14] };
+      case 'end':
+        return { pos: [Math.sin(elapsed * 0.08) * 30, 12, Math.cos(elapsed * 0.08) * 30 - 10], target: [0, 1, -20] };
+      case 'celebrate':
+        return { pos: [-5.2, 2.6, SPOT.z + 6.5], target: [0, 1.3, SPOT.z] };
+      case 'flight':
+        return { pos: [3.6, 3.0, -31.0], target: [-0.5, 1.2, GOAL_Z + 3] };
+      default:
+        return { pos: [2.7, 2.15, -33.2], target: [-0.3, 1.05, GOAL_Z] };
+    }
+  }
+
+  /** Reset everyone for the next kick and return the camera to the aim view. */
+  function beginAim() {
+    frozen = false;
+    anim.mode = 'idle';
+    anim.kick = null;
+    camMode = 'aim';
+    stadium.confetti.visible = false;
+    placeForAim();
+  }
+
+  /**
+   * Animate a resolved kick from world.resolveKick: run-up, strike, flight,
+   * dive, then the verdict settle. `onSettled` fires once it is done.
+   */
+  function playKick(kick, onSettled) {
+    frozen = false;
+    anim.mode = 'runup';
+    anim.t = 0;
+    anim.kick = kick;
+    anim.onSettled = onSettled;
+    anim.verdictFired = false;
+    ballFlight.from.set(SPOT.x, 0.11, SPOT.z);
+    ballFlight.to.set(kick.aimX, Math.max(0.12, kick.aimY), GOAL_Z - 0.05);
+    if (kick.result === RESULT_SAVED) {
+      ballFlight.to.set(kick.keeper.targetX, Math.max(0.15, kick.keeper.targetY), GOAL_Z - 0.05);
+    }
+    ballFlight.contact.copy(ballFlight.to);
+  }
+
+  function animateKick(dt, elapsed) {
+    const kick = anim.kick;
+    anim.t += dt;
+    if (anim.mode === 'runup') {
+      const t = Math.min(1, anim.t / 0.62);
+      shooter.group.position.z = lerp(RUNUP_START_Z, SPOT.z + 0.55, easeOut(t));
+      poseRun(shooter, anim.t * 2.6);
+      if (t >= 1) {
+        anim.mode = 'strike';
+        anim.t = 0;
+      }
+      return;
+    }
+    if (anim.mode === 'strike') {
+      poseStrike(shooter, Math.min(1, anim.t / 0.16));
+      if (anim.t >= 0.16) {
+        anim.mode = 'flight';
+        anim.t = 0;
+        camMode = 'flight';
+      }
+      return;
+    }
+    if (anim.mode === 'flight' || anim.mode === 'verdict') {
+      const ft = Math.min(1, anim.t / FLIGHT_SECONDS);
+      if (anim.mode === 'flight') {
+        poseStrike(shooter, 1);
+        ballKit.group.position.lerpVectors(ballFlight.from, ballFlight.to, easeOut(ft));
+        ballKit.group.position.y += Math.sin(ft * Math.PI) * 0.12;
+        ballKit.ball.rotation.x -= dt * 18;
+        const diveP = Math.min(1, ft * (kick.keeper.diveSpeed + 0.35));
+        keeper.group.position.x = lerp(0, kick.keeper.targetX * 0.66, easeOut(diveP));
+        keeper.group.position.y = Math.max(0, kick.keeper.targetY - 1.05) * 0.6 * easeOut(diveP);
+        poseKeeperDive(keeper, easeOut(diveP), Math.sign(kick.keeper.targetX) || 1);
+        if (ft >= 1) {
+          anim.mode = 'verdict';
+          anim.t = 0;
+          if (kick.result === RESULT_GOAL) {
+            stadium.confetti.visible = true;
+            camMode = 'celebrate';
+          } else {
+            camMode = 'aim';
+          }
+          if (anim.onSettled && !anim.verdictFired) {
+            anim.verdictFired = true;
+            anim.onSettled(kick);
+          }
+        }
+        return;
+      }
+      // Verdict settle: scorer celebrates or slumps, keeper recovers, a saved
+      // ball deflects away, a scored ball nestles in the net.
+      const vt = anim.t;
+      if (kick.result === RESULT_GOAL) {
+        poseCelebrate(shooter, elapsed);
+        goldMates.forEach((mate, i) => poseCelebrate(mate, elapsed + i * 0.4));
+        ballKit.group.position.z = Math.max(GOAL_Z - 1.25, ballKit.group.position.z - dt * 0.7);
+        ballKit.group.position.y = Math.max(0.11, ballKit.group.position.y - dt * 0.55);
+      } else if (kick.result === RESULT_SAVED) {
+        poseIdle(shooter, elapsed);
+        shooter.torso.rotation.x = 0.3;
+        ballKit.group.position.x += dt * Math.sign(ballFlight.contact.x || 1) * 3.4;
+        ballKit.group.position.y = Math.max(0.11, ballKit.group.position.y + dt * (vt < 0.3 ? 1.6 : -2.6));
+        ballKit.group.position.z += dt * 2.2;
+      } else {
+        poseIdle(shooter, elapsed);
+        shooter.torso.rotation.x = 0.3;
+        ballKit.group.position.z -= dt * 5;
+        ballKit.group.position.y += dt * 0.8;
+      }
+      stadium.rainConfetti(dt);
+      if (vt >= VERDICT_SECONDS) {
+        anim.mode = 'idle';
+        anim.kick = null;
+      }
+    }
+  }
+
+  /**
+   * Freeze a composed scene for a screenshot. `name` is title, play, goal or
+   * end; `snap` carries the scorebug numbers to show on the LED board.
+   */
+  function stageShot(name, snap) {
+    frozen = true;
+    anim.mode = 'idle';
+    anim.kick = null;
+    stadium.updateLed('GOLDEN BOOT', `GBFC ${snap.home} — ${snap.away} AZUL`, `${snap.clock}' · ${snap.label}`);
+    if (name === 'title') {
+      camMode = 'title';
+      goldMates.forEach((mate, i) => {
+        mate.group.position.set(-4 + i * 2.1, 0, -2);
+        mate.group.rotation.set(0, 0.5, 0);
+      });
+      shooter.group.position.set(-6.2, 0, -2);
+      shooter.group.rotation.set(0, 0.5, 0);
+      azulLine.forEach((player, i) => {
+        player.group.position.set(1.5 + i * 2.1, 0, 2.5);
+        player.group.rotation.set(0, Math.PI - 0.5, 0);
+      });
+      keeper.group.position.set(12, 0, 2.5);
+      keeper.group.rotation.set(0, Math.PI - 0.5, 0);
+      ballKit.group.position.set(0, 0.11, 0);
+      return;
+    }
+    placeForAim();
+    if (name === 'play') {
+      camMode = 'flight';
+      shooter.group.position.z = SPOT.z + 0.55;
+      poseStrike(shooter, 0.8);
+      // Keep the watching team-mates clear of the broadcast camera.
+      goldMates.forEach((mate, i) => {
+        mate.group.position.set(-7.5 + i * 5, 0, SPOT.z + 10);
+        mate.group.rotation.set(0, Math.PI, 0);
+      });
+      ballFlight.to.set(-GOAL_WIDTH * 0.38, GOAL_HEIGHT * 0.85, GOAL_Z - 0.05);
+      ballKit.group.position.lerpVectors(new THREE.Vector3(SPOT.x, 0.17, SPOT.z), ballFlight.to, 0.78);
+      ballKit.group.scale.setScalar(1.35);
+      keeper.group.position.x = -1.9;
+      keeper.group.position.y = 0.55;
+      poseKeeperDive(keeper, 0.92, -1);
+      return;
+    }
+    if (name === 'goal') {
+      camMode = 'celebrate';
+      shooter.group.position.z = SPOT.z + 0.4;
+      poseCelebrate(shooter, 1.2);
+      goldMates.forEach((mate, i) => poseCelebrate(mate, 1.2 + i * 0.4));
+      ballKit.group.position.set(-2.95, 0.32, GOAL_Z - 0.85);
+      stadium.confetti.visible = true;
+      keeper.group.position.set(-1.8, 0, GOAL_Z + 0.3);
+      keeper.group.rotation.z = 0.9;
+      return;
+    }
+    // end: slow orbit over the pitch, both teams shaking hands at halfway.
+    camMode = 'end';
+    goldMates.forEach((mate, i) => {
+      mate.group.position.set(-3 + i * 2, 0, -4);
+      mate.group.rotation.set(0, 0.4, 0);
+    });
+    azulLine.forEach((player, i) => {
+      player.group.position.set(-2 + i * 2, 0, -8);
+      player.group.rotation.set(0, Math.PI - 0.4, 0);
+    });
+    shooter.group.position.set(0.4, 0, -6);
+    keeper.group.position.set(-0.8, 0, -6);
+    ballKit.group.position.set(0, 0.11, -6.8);
+  }
+
+  const aimVector = new THREE.Vector3();
+
+  /** Render one frame. `aim` (optional) is the live aim point in metres. */
+  function frame(dt, elapsed, aim) {
+    const width = canvas.clientWidth || 1280;
+    const height = canvas.clientHeight || 720;
+    if (canvas.width !== Math.round(width * renderer.getPixelRatio())) {
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
+    if (anim.kick) animateKick(dt, elapsed);
+    else if (!frozen && anim.mode === 'idle' && camMode !== 'title' && camMode !== 'end') {
+      poseIdle(shooter, elapsed);
+      poseKeeperReady(keeper, elapsed);
+      goldMates.forEach((mate, i) => poseIdle(mate, elapsed + i * 0.7));
+      azulLine.forEach((player, i) => poseIdle(player, elapsed + i * 0.5));
+    }
+    shooterShadow.position.set(shooter.group.position.x, 0.02, shooter.group.position.z);
+    keeperShadow.position.set(keeper.group.position.x, 0.02, keeper.group.position.z);
+    const ballPos = ballKit.group.position;
+    ballKit.shadow.position.y = -ballPos.y + 0.03;
+    const shadowScale = Math.max(0.4, 1 - ballPos.y * 0.16);
+    ballKit.shadow.scale.set(shadowScale, shadowScale, shadowScale);
+
+    const want = desiredCamera(elapsed);
+    camGoal.pos.set(want.pos[0], want.pos[1], want.pos[2]);
+    camGoal.target.set(want.target[0], want.target[1], want.target[2]);
+    const damp = frozen ? 1 : camMode === 'flight' ? 0.35 : 0.06;
+    camera.position.lerp(camGoal.pos, damp);
+    camera.lookAt(camGoal.target);
+
+    if (aim && aim.visible) {
+      aimVector.set(aim.x, aim.y, GOAL_Z);
+      aimVector.project(camera);
+      const px = (aimVector.x * 0.5 + 0.5) * width;
+      const py = (-aimVector.y * 0.5 + 0.5) * height;
+      hud.setReticle(px, py, true);
+    } else {
+      hud.setReticle(0, 0, false);
+    }
+    renderer.render(scene, camera);
+  }
+
+  /** Snap the camera straight to a mode's viewpoint (used by screenshots). */
+  function snapCamera(elapsed) {
+    const want = desiredCamera(elapsed);
+    camera.position.set(want.pos[0], want.pos[1], want.pos[2]);
+    camera.lookAt(want.target[0], want.target[1], want.target[2]);
+  }
+
+  return { beginAim, playKick, stageShot, frame, snapCamera, stadium };
+}
