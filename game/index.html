@@ -120,7 +120,12 @@
   <div class="again">CLICK ANYWHERE TO PLAY AGAIN</div>
 </div>
 
-<script src="./vendor/three.min.js"></script>
+<script type="importmap">
+{ "imports": {
+  "three": "./vendor/three.module.js",
+  "three/addons/": "./vendor/addons/"
+} }
+</script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

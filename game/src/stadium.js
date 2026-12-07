@@ -3,6 +3,7 @@
 // pylons with glow, touchline ad boards and the big LED scoreboard behind the
 // goal. Every texture is painted on a canvas at runtime — no image files.
 
+import * as THREE from 'three';
 import { GOAL_HEIGHT, GOAL_WIDTH } from './config.js';
 
 export const PITCH_WIDTH = 68;
@@ -17,6 +18,7 @@ function canvasTexture(width, height, draw) {
   draw(canvas.getContext('2d'), width, height);
   const texture = new THREE.CanvasTexture(canvas);
   texture.anisotropy = 4;
+  texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 
@@ -260,6 +262,7 @@ export function buildStadium(scene) {
   ledCanvas.width = 1024;
   ledCanvas.height = 320;
   const ledTexture = new THREE.CanvasTexture(ledCanvas);
+  ledTexture.colorSpace = THREE.SRGBColorSpace;
   const led = new THREE.Mesh(
     new THREE.BoxGeometry(34, 10.6, 0.8),
     new THREE.MeshBasicMaterial({ color: 0x05070c }),
@@ -295,21 +298,34 @@ export function buildStadium(scene) {
   }
   updateLed('GOLDEN BOOT', 'PENALTY NIGHTS', 'GBFC vs AZUL');
 
-  // Lighting: cool ambient, a warm key light and two pitch spots (no shadow
-  // maps — blob shadows under the actors keep headless rendering fast).
-  scene.add(new THREE.AmbientLight(0x8fb4ff, 0.55));
-  const key = new THREE.DirectionalLight(0xfff1cf, 0.95);
+  // Lighting: cool ambient, a warm shadow-casting key light, two pitch spots
+  // and a magenta rim from behind the goal for night-match colour contrast.
+  scene.add(new THREE.AmbientLight(0x8fb4ff, 0.7));
+  const key = new THREE.DirectionalLight(0xfff1cf, 1.7);
   key.position.set(30, 50, -20);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -70;
+  key.shadow.camera.right = 70;
+  key.shadow.camera.top = 70;
+  key.shadow.camera.bottom = -70;
+  key.shadow.camera.near = 1;
+  key.shadow.camera.far = 180;
+  key.shadow.bias = -0.0004;
   scene.add(key);
+  const rim = new THREE.DirectionalLight(0xff3d8a, 0.55);
+  rim.position.set(-18, 14, -70);
+  scene.add(rim);
   for (const x of [-30, 30]) {
-    const spot = new THREE.SpotLight(0xdfeaff, 0.7, 220, 0.7, 0.5);
+    const spot = new THREE.SpotLight(0xdfeaff, 0.85, 220, 0.7, 0.5, 0);
     spot.position.set(x, 42, -30);
     spot.target.position.set(0, 0, -44);
     scene.add(spot, spot.target);
   }
+  pitch.receiveShadow = true;
 
   // Confetti for goal celebrations: coloured points that rain and recycle.
-  const confettiCount = 420;
+  const confettiCount = 680;
   const positions = new Float32Array(confettiCount * 3);
   const colours = new Float32Array(confettiCount * 3);
   const palette = [[1, 0.76, 0.1], [0.15, 0.4, 1], [1, 1, 1], [0.2, 0.9, 0.5]];

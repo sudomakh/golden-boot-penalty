@@ -30,7 +30,7 @@ const chrome = spawn(chromePath, [
   '--disable-dev-shm-usage',
   '--use-gl=angle',
   '--use-angle=swiftshader',
-  '--window-size=1280,720',
+  '--window-size=1440,900',
   'about:blank',
 ], { stdio: 'ignore' });
 
@@ -100,7 +100,7 @@ async function main() {
     await send('Page.enable', {}, sessionId);
     await send('Runtime.enable', {}, sessionId);
     await send('Emulation.setDeviceMetricsOverride', {
-      width: 1280, height: 720, deviceScaleFactor: 1, mobile: false,
+      width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
     }, sessionId);
     await send('Page.navigate', { url: `${BASE}/index.html${shot.query}` }, sessionId);
     // The page's main thread blocks for a while on first WebGL render under
@@ -118,7 +118,7 @@ async function main() {
     if (!ready) throw new Error(`scene ${shot.name} never flagged ready`);
     await sleep(350);
     const shotRes = await send('Page.captureScreenshot', {
-      format: 'jpeg', quality: 82, captureBeyondViewport: false,
+      format: 'jpeg', quality: 80, captureBeyondViewport: false,
     }, sessionId);
     const outPath = join(repo, 'screenshots', shot.name);
     writeFileSync(outPath, Buffer.from(shotRes.data, 'base64'));

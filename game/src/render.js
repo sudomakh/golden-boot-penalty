@@ -2,7 +2,10 @@
 // cameras (title wide, broadcast aim view, flight follow, celebration and
 // full-time orbit), and animates every kick the rules module has resolved —
 // run-up, strike, ball flight, the keeper's dive and the verdict settle.
+// The footballers are Sculta-modelled GLB figures loaded at boot (see
+// players.js); `stage.ready` resolves once they are on the pitch.
 
+import * as THREE from 'three';
 import {
   CLUB_AWAY,
   CLUB_HOME,
@@ -13,9 +16,10 @@ import {
 } from './config.js';
 import { GOAL_Z, buildStadium } from './stadium.js';
 import {
+  loadFigureAssets,
   makeBall,
+  makeFigure,
   makeFootballer,
-  makeBlobShadow,
   poseCelebrate,
   poseIdle,
   poseKeeperDive,
@@ -40,30 +44,48 @@ function easeOut(t) {
 export function createStage(canvas, hud) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 500);
   const stadium = buildStadium(scene);
 
-  const shooter = makeFootballer(CLUB_HOME);
-  const keeper = makeFootballer(KEEPER_KIT, { keeper: true });
   const ballKit = makeBall();
-  scene.add(shooter.group, keeper.group, ballKit.group);
-  const shooterShadow = makeBlobShadow(0.5);
-  const keeperShadow = makeBlobShadow(0.55);
-  scene.add(shooterShadow, keeperShadow);
+  scene.add(ballKit.group);
 
+  // Actors arrive asynchronously with the GLB assets; until then the stage
+  // renders the empty stadium.
+  let shooter = null;
+  let keeper = null;
+  let trophy = null;
   const goldMates = [];
-  for (let i = 0; i < 4; i += 1) {
-    const mate = makeFootballer(CLUB_HOME);
-    scene.add(mate.group, makeBlobShadow(0.5));
-    goldMates.push(mate);
-  }
   const azulLine = [];
-  for (let i = 0; i < 5; i += 1) {
-    const player = makeFootballer(CLUB_AWAY);
-    scene.add(player.group, makeBlobShadow(0.5));
-    azulLine.push(player);
-  }
+
+  const ready = (async () => {
+    try {
+      const assets = await loadFigureAssets();
+      shooter = makeFigure(assets.home);
+      keeper = makeFigure(assets.keeper);
+      for (let i = 0; i < 4; i += 1) goldMates.push(makeFigure(assets.home));
+      for (let i = 0; i < 5; i += 1) azulLine.push(makeFigure(assets.away));
+      trophy = assets.trophy;
+      trophy.traverse((node) => { if (node.isMesh) node.castShadow = true; });
+      trophy.visible = false;
+      scene.add(trophy);
+    } catch {
+      // Fallback: the primitive men, so the game never ships an empty pitch.
+      shooter = makeFootballer(CLUB_HOME);
+      keeper = makeFootballer(KEEPER_KIT, { keeper: true });
+      for (let i = 0; i < 4; i += 1) goldMates.push(makeFootballer(CLUB_HOME));
+      for (let i = 0; i < 5; i += 1) azulLine.push(makeFootballer(CLUB_AWAY));
+    }
+    scene.add(shooter.group, keeper.group);
+    for (const mate of goldMates) scene.add(mate.group);
+    for (const player of azulLine) scene.add(player.group);
+    placeForAim();
+  })();
 
   const camGoal = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   let camMode = 'aim';
@@ -72,6 +94,7 @@ export function createStage(canvas, hud) {
   const ballFlight = { from: new THREE.Vector3(), to: new THREE.Vector3(), contact: new THREE.Vector3() };
 
   function placeForAim() {
+    if (!shooter) return;
     shooter.group.position.set(0, 0, RUNUP_START_Z);
     shooter.group.rotation.set(0, Math.PI, 0);
     keeper.group.position.set(0, 0, GOAL_Z + 0.3);
@@ -86,8 +109,8 @@ export function createStage(canvas, hud) {
       player.group.position.set(14 + (i % 3) * 2.2, 0, -18 - Math.floor(i / 3) * 2.4);
       player.group.rotation.set(0, -Math.PI / 2, 0);
     });
+    if (trophy) trophy.visible = false;
   }
-  placeForAim();
 
   function desiredCamera(elapsed) {
     switch (camMode) {
@@ -219,6 +242,7 @@ export function createStage(canvas, hud) {
     anim.mode = 'idle';
     anim.kick = null;
     stadium.updateLed('GOLDEN BOOT', `GBFC ${snap.home} — ${snap.away} AZUL`, `${snap.clock}' · ${snap.label}`);
+    if (trophy) trophy.visible = false;
     if (name === 'title') {
       camMode = 'title';
       goldMates.forEach((mate, i) => {
@@ -234,6 +258,12 @@ export function createStage(canvas, hud) {
       keeper.group.position.set(12, 0, 2.5);
       keeper.group.rotation.set(0, Math.PI - 0.5, 0);
       ballKit.group.position.set(0, 0.11, 0);
+      if (trophy) {
+        trophy.visible = true;
+        trophy.scale.setScalar(2.4);
+        trophy.position.set(0, 0, 0.4);
+        trophy.rotation.set(0, 0.7, 0);
+      }
       return;
     }
     placeForAim();
@@ -265,7 +295,8 @@ export function createStage(canvas, hud) {
       keeper.group.rotation.z = 0.9;
       return;
     }
-    // end: slow orbit over the pitch, both teams shaking hands at halfway.
+    // end: slow orbit over the pitch, both teams shaking hands at halfway,
+    // the Golden Boot trophy on its pedestal in front of them.
     camMode = 'end';
     goldMates.forEach((mate, i) => {
       mate.group.position.set(-3 + i * 2, 0, -4);
@@ -278,6 +309,12 @@ export function createStage(canvas, hud) {
     shooter.group.position.set(0.4, 0, -6);
     keeper.group.position.set(-0.8, 0, -6);
     ballKit.group.position.set(0, 0.11, -6.8);
+    if (trophy) {
+      trophy.visible = true;
+      trophy.scale.setScalar(2.6);
+      trophy.position.set(2.6, 0, -5.2);
+      trophy.rotation.set(0, -0.6, 0);
+    }
   }
 
   const aimVector = new THREE.Vector3();
@@ -291,19 +328,15 @@ export function createStage(canvas, hud) {
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
     }
-    if (anim.kick) animateKick(dt, elapsed);
-    else if (!frozen && anim.mode === 'idle' && camMode !== 'title' && camMode !== 'end') {
-      poseIdle(shooter, elapsed);
-      poseKeeperReady(keeper, elapsed);
-      goldMates.forEach((mate, i) => poseIdle(mate, elapsed + i * 0.7));
-      azulLine.forEach((player, i) => poseIdle(player, elapsed + i * 0.5));
+    if (shooter) {
+      if (anim.kick) animateKick(dt, elapsed);
+      else if (!frozen && anim.mode === 'idle' && camMode !== 'title' && camMode !== 'end') {
+        poseIdle(shooter, elapsed);
+        poseKeeperReady(keeper, elapsed);
+        goldMates.forEach((mate, i) => poseIdle(mate, elapsed + i * 0.7));
+        azulLine.forEach((player, i) => poseIdle(player, elapsed + i * 0.5));
+      }
     }
-    shooterShadow.position.set(shooter.group.position.x, 0.02, shooter.group.position.z);
-    keeperShadow.position.set(keeper.group.position.x, 0.02, keeper.group.position.z);
-    const ballPos = ballKit.group.position;
-    ballKit.shadow.position.y = -ballPos.y + 0.03;
-    const shadowScale = Math.max(0.4, 1 - ballPos.y * 0.16);
-    ballKit.shadow.scale.set(shadowScale, shadowScale, shadowScale);
 
     const want = desiredCamera(elapsed);
     camGoal.pos.set(want.pos[0], want.pos[1], want.pos[2]);
@@ -331,5 +364,5 @@ export function createStage(canvas, hud) {
     camera.lookAt(want.target[0], want.target[1], want.target[2]);
   }
 
-  return { beginAim, playKick, stageShot, frame, snapCamera, stadium };
+  return { beginAim, playKick, stageShot, frame, snapCamera, stadium, ready };
 }

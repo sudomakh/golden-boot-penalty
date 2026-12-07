@@ -1,0 +1,12 @@
+# The Golden Boot trophy — extruded boot profile on a pedestal.
+boot = extrude2d([(0, 0.1), (0.02, 0.02), (0.07, 0), (0.5, 0), (0.585, 0.025), (0.615, 0.085), (0.565, 0.145), (0.41, 0.195), (0.355, 0.3), (0.35, 0.52), (0.335, 0.585), (0.175, 0.585), (0.16, 0.5), (0.135, 0.25), (0.055, 0.135)], -0.075, 0.075)
+  | rot(90, 0, 0)
+  | move(-0.30, 0, 0.115)
+  | mat("gold", color=(1.0, 0.76, 0.11), metallic=0.95, roughness=0.24, emissive=(0.35, 0.24, 0.04), emissive_strength=0.55)
+pedestal = cyl(0.30, 0.10, segs=28, at=(0, 0, 0.05))
+  | mat("pedestal", color=(0.05, 0.08, 0.20), metallic=0.4, roughness=0.35)
+trim = torus(0.295, 0.016)
+  | move(0, 0, 0.10)
+  | mat("gold", color=(1.0, 0.76, 0.11), metallic=0.95, roughness=0.24)
+base = cyl(0.36, 0.035, segs=28, at=(0, 0, 0.0175))
+  | mat("pedestal", color=(0.05, 0.08, 0.20), metallic=0.4, roughness=0.35)

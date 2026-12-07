@@ -1,8 +1,12 @@
-// The actors: the ball and stylised footballers built from primitives, with
-// pose functions the renderer drives — idle sway, the run-up, the strike, the
-// keeper's dive and the arms-up celebration. Each limb hangs from a pivot at
-// its joint so poses are just rotations.
+// The actors: the ball and the footballers. The men are Sculta-modelled GLB
+// figures (assets/*.sculta -> game/assets/*.glb): lofted torsos, bevelled
+// boots, the keeper's big gloves — each GLB part is re-hung on a joint pivot
+// here so the pose functions below drive them exactly like the old primitive
+// men (idle sway, run-up, strike, dive, celebration). If a GLB fails to load,
+// the primitive builder remains as a fallback. Poses are just rotations.
 
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createGlowTexture } from './stadium.js';
 
 function canvasTexture(width, height, draw) {
@@ -10,7 +14,9 @@ function canvasTexture(width, height, draw) {
   canvas.width = width;
   canvas.height = height;
   draw(canvas.getContext('2d'), width, height);
-  return new THREE.CanvasTexture(canvas);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /** Match ball texture: white panels with black patches and a gold band. */
@@ -29,7 +35,7 @@ export function createBallTexture() {
   });
 }
 
-/** A soft dark ellipse that grounds an actor (fake shadow, no shadow maps). */
+/** A soft dark ellipse that grounds an actor (fallback figures only). */
 export function makeBlobShadow(radius) {
   const texture = canvasTexture(128, 128, (ctx) => {
     const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
@@ -47,19 +53,123 @@ export function makeBlobShadow(radius) {
   return shadow;
 }
 
+// ---------------------------------------------------------------------------
+// GLB figures. Part name -> the pivot that animates it, and each pivot's
+// joint position in model space (metres, Y-up, the man faces +z).
+
+const PART_PIVOT = {
+  pelvis: 'hips',
+  torso: 'torso', torso_band: 'torso', neck: 'torso', head: 'torso',
+  hair: 'torso', eyeL: 'torso', eyeR: 'torso',
+  shoulderL: 'armL', sleeveL: 'armL', forearmL: 'armL', handL: 'armL', gloveL: 'armL', thumbL: 'armL',
+  shoulderR: 'armR', sleeveR: 'armR', forearmR: 'armR', handR: 'armR', gloveR: 'armR', thumbR: 'armR',
+  thighL: 'legL', cuffL: 'legL', thighR: 'legR', cuffR: 'legR',
+  kneeL: 'shinL', shinL: 'shinL', bootL: 'shinL', soleL: 'shinL',
+  kneeR: 'shinR', shinR: 'shinR', bootR: 'shinR', soleR: 'shinR',
+};
+
+const JOINTS = {
+  hips: [0, 0.98, 0],
+  torso: [0, 1.08, 0],
+  armL: [-0.30, 1.66, 0],
+  armR: [0.30, 1.66, 0],
+  legL: [-0.13, 0.90, 0],
+  legR: [0.13, 0.90, 0],
+  shinL: [-0.13, 0.38, 0],
+  shinR: [0.13, 0.38, 0],
+};
+
+/** Extract per-part geometries (baked to model space, re-based on joints). */
+function templateFromGltf(gltf) {
+  const parts = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((node) => {
+    if (!node.isMesh) return;
+    const pivotName = PART_PIVOT[node.name];
+    if (!pivotName) return;
+    const geometry = node.geometry.clone();
+    geometry.applyMatrix4(node.matrixWorld);
+    const [jx, jy, jz] = JOINTS[pivotName];
+    geometry.translate(-jx, -jy, -jz);
+    parts.push({ pivotName, geometry, material: node.material });
+  });
+  return parts;
+}
+
+/**
+ * Load the three kit GLBs and the trophy once. Resolves to
+ * { home, away, keeper, trophy } — templates plus a trophy scene group.
+ */
+export async function loadFigureAssets() {
+  const loader = new GLTFLoader();
+  const load = (path) => new Promise((resolvePromise, rejectPromise) => {
+    loader.load(path, resolvePromise, undefined, rejectPromise);
+  });
+  const [home, away, keeper, trophy] = await Promise.all([
+    load('./assets/shooter.glb'),
+    load('./assets/away.glb'),
+    load('./assets/keeper.glb'),
+    load('./assets/trophy.glb'),
+  ]);
+  return {
+    home: templateFromGltf(home),
+    away: templateFromGltf(away),
+    keeper: templateFromGltf(keeper),
+    trophy: trophy.scene,
+  };
+}
+
+/** Build one articulated footballer from a GLB template. */
+export function makeFigure(template) {
+  const group = new THREE.Group();
+  const hips = new THREE.Group();
+  hips.position.set(0, 0.98, 0);
+  group.add(hips);
+  const torso = new THREE.Group();
+  torso.position.set(0, 0.10, 0);
+  hips.add(torso);
+  const armL = new THREE.Group();
+  armL.position.set(-0.30, 0.58, 0);
+  torso.add(armL);
+  const armR = new THREE.Group();
+  armR.position.set(0.30, 0.58, 0);
+  torso.add(armR);
+  const legL = new THREE.Group();
+  legL.position.set(-0.13, -0.08, 0);
+  hips.add(legL);
+  const legR = new THREE.Group();
+  legR.position.set(0.13, -0.08, 0);
+  hips.add(legR);
+  const shinL = new THREE.Group();
+  shinL.position.set(0, -0.52, 0);
+  legL.add(shinL);
+  const shinR = new THREE.Group();
+  shinR.position.set(0, -0.52, 0);
+  legR.add(shinR);
+  const pivots = { hips, torso, armL, armR, legL, legR, shinL, shinR };
+  let head = null;
+  for (const part of template) {
+    const mesh = new THREE.Mesh(part.geometry, part.material);
+    mesh.castShadow = true;
+    if (part.pivotName === 'hips') hips.add(mesh);
+    else pivots[part.pivotName].add(mesh);
+    if (mesh.geometry && part.pivotName === 'torso' && !head) head = mesh;
+  }
+  return { group, hips, torso, head, armL, armR, legL, legR, shinL, shinR };
+}
+
+// ---------------------------------------------------------------------------
+// Fallback: the original primitive footballer, kept in case a GLB is missing.
+
 function limb(radius, length, material) {
   const pivot = new THREE.Group();
   const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.8, radius, length, 8), material);
   mesh.position.y = -length / 2;
+  mesh.castShadow = true;
   pivot.add(mesh);
   return pivot;
 }
 
-/**
- * Build one footballer, about 1.85 m tall, in the given kit. Returns the
- * group plus the pivots the pose functions animate. `facing` rotates the
- * whole man; he is modelled facing +z.
- */
 export function makeFootballer(kit, { keeper = false } = {}) {
   const group = new THREE.Group();
   const shirt = new THREE.MeshStandardMaterial({ color: kit.shirt, roughness: 0.75 });
@@ -72,6 +182,7 @@ export function makeFootballer(kit, { keeper = false } = {}) {
   hips.position.y = 0.98;
   group.add(hips);
   const pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 0.26), shorts);
+  pelvis.castShadow = true;
   hips.add(pelvis);
 
   const torsoPivot = new THREE.Group();
@@ -79,9 +190,11 @@ export function makeFootballer(kit, { keeper = false } = {}) {
   hips.add(torsoPivot);
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.25, 0.62, 10), shirt);
   torso.position.y = 0.33;
+  torso.castShadow = true;
   torsoPivot.add(torso);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 12), skin);
   head.position.y = 0.82;
+  head.castShadow = true;
   torsoPivot.add(head);
   const hair = new THREE.Mesh(
     new THREE.SphereGeometry(0.145, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
@@ -125,6 +238,9 @@ export function makeFootballer(kit, { keeper = false } = {}) {
 
   return { group, hips, torso: torsoPivot, head, armL, armR, legL, legR, shinL, shinR };
 }
+
+// ---------------------------------------------------------------------------
+// Poses (shared by GLB figures and the primitive fallback).
 
 /** Relaxed standing pose with a gentle breathing sway. */
 export function poseIdle(player, t) {
@@ -214,21 +330,19 @@ export function poseKeeperDive(player, progress, dirX) {
   player.shinR.rotation.x = 0.4;
 }
 
-/** The ball, with a glow halo and its blob shadow attached. */
+/** The ball, with a glow halo (it casts a real shadow now). */
 export function makeBall() {
   const group = new THREE.Group();
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(0.17, 20, 16),
     new THREE.MeshStandardMaterial({ map: createBallTexture(), roughness: 0.35 }),
   );
+  ball.castShadow = true;
   group.add(ball);
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({
     map: createGlowTexture(), transparent: true, opacity: 0.5, depthWrite: false,
   }));
   halo.scale.set(0.95, 0.95, 1);
   group.add(halo);
-  const shadow = makeBlobShadow(0.2);
-  shadow.name = 'ballShadow';
-  group.add(shadow);
-  return { group, ball, shadow };
+  return { group, ball };
 }

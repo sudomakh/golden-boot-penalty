@@ -146,15 +146,18 @@ function loop(now) {
 }
 
 if (shotName) {
-  stageShotScene(shotName, stage, hud);
-  // Render the frozen scene synchronously a few times (headless browsers
-  // throttle timers and animation frames, so readiness must not wait on
-  // either), then flag the screenshot harness.
-  for (let i = 0; i < 4; i += 1) {
-    stage.snapCamera(i * 0.016);
-    stage.frame(0, i * 0.016, null);
-  }
-  window.__gbReady = true;
+  // Wait for the GLB actors, then stage and render the frozen scene
+  // synchronously a few times (headless browsers throttle timers and
+  // animation frames, so readiness must not wait on either), then flag the
+  // screenshot harness.
+  stage.ready.then(() => {
+    stageShotScene(shotName, stage, hud);
+    for (let i = 0; i < 4; i += 1) {
+      stage.snapCamera(i * 0.016);
+      stage.frame(0, i * 0.016, null);
+    }
+    window.__gbReady = true;
+  });
 } else {
   hud.showTitle(true);
   syncHud();
