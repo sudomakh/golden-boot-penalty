@@ -138,7 +138,13 @@ export function createStage(canvas, hud) {
   const camGoal = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   let camMode = 'aim';
   let frozen = false;
-  const anim = { mode: 'idle', t: 0, kick: null, onSettled: null, verdictFired: false };
+  // `kicker`/`keeperActor` are whichever figures play out the current kick:
+  // the home taker vs Azul's keeper, or (away kicks) an Azul taker vs a home
+  // figure in goal. `away` marks Azul's kick of the round.
+  const anim = {
+    mode: 'idle', t: 0, kick: null, onSettled: null, verdictFired: false,
+    kicker: null, keeperActor: null, away: false,
+  };
   const ballFlight = { from: new THREE.Vector3(), to: new THREE.Vector3(), contact: new THREE.Vector3() };
 
   function placeForAim() {
@@ -202,22 +208,23 @@ export function createStage(canvas, hud) {
     frozen = false;
     anim.mode = 'idle';
     anim.kick = null;
+    anim.away = false;
     camMode = 'aim';
     stadium.confetti.visible = false;
     placeForAim();
   }
 
-  /**
-   * Animate a resolved kick from world.resolveKick: run-up, strike, flight,
-   * dive, then the verdict settle. `onSettled` fires once it is done.
-   */
-  function playKick(kick, onSettled) {
+  /** Shared kick-off: point the animation at a kicker/keeper pair and roll. */
+  function beginKickAnim(kick, onSettled, kicker, keeperActor, away) {
     frozen = false;
     anim.mode = 'runup';
     anim.t = 0;
     anim.kick = kick;
     anim.onSettled = onSettled;
     anim.verdictFired = false;
+    anim.kicker = kicker;
+    anim.keeperActor = keeperActor;
+    anim.away = away;
     ballFlight.from.set(SPOT.x, 0.11, SPOT.z);
     ballFlight.to.set(kick.aimX, Math.max(0.12, kick.aimY), GOAL_Z - 0.05);
     if (kick.result === RESULT_SAVED) {
@@ -226,13 +233,45 @@ export function createStage(canvas, hud) {
     ballFlight.contact.copy(ballFlight.to);
   }
 
+  /**
+   * Animate a resolved kick from world.resolveKick: run-up, strike, flight,
+   * dive, then the verdict settle. `onSettled` fires once it is done.
+   */
+  function playKick(kick, onSettled) {
+    beginKickAnim(kick, onSettled, shooter, keeper, false);
+  }
+
+  /**
+   * Animate Azul's kick of the round (world.resolveAwayKick) at the same
+   * goal with the roles swapped: an Azul taker runs up, a home figure keeps
+   * goal, and the player's taker and Azul's keeper watch from the side.
+   */
+  function playAwayKick(kick, onSettled) {
+    const azulTaker = azulLine[0];
+    const homeKeeper = goldMates[0];
+    azulTaker.group.position.set(0, 0, RUNUP_START_Z);
+    azulTaker.group.rotation.set(0, Math.PI, 0);
+    homeKeeper.group.position.set(0, 0, GOAL_Z + 0.3);
+    homeKeeper.group.rotation.set(0, 0, 0);
+    shooter.group.position.set(-4.5, 0, SPOT.z + 7.5);
+    shooter.group.rotation.set(0, Math.PI, 0);
+    keeper.group.position.set(5.6, 0, GOAL_Z + 1.6);
+    keeper.group.rotation.set(0, -Math.PI / 2, 0);
+    ballKit.group.scale.setScalar(1);
+    ballKit.group.position.set(SPOT.x, 0.11, SPOT.z);
+    stadium.confetti.visible = false;
+    stadium.bulgeNet(0);
+    hideTrophy();
+    beginKickAnim(kick, onSettled, azulTaker, homeKeeper, true);
+  }
+
   function animateKick(dt, elapsed) {
     const kick = anim.kick;
     anim.t += dt;
     if (anim.mode === 'runup') {
       const t = Math.min(1, anim.t / 0.62);
-      shooter.group.position.z = lerp(RUNUP_START_Z, SPOT.z + 0.55, easeOut(t));
-      poseRun(shooter, anim.t * 2.6);
+      anim.kicker.group.position.z = lerp(RUNUP_START_Z, SPOT.z + 0.55, easeOut(t));
+      poseRun(anim.kicker, anim.t * 2.6);
       if (t >= 1) {
         anim.mode = 'strike';
         anim.t = 0;
@@ -240,7 +279,7 @@ export function createStage(canvas, hud) {
       return;
     }
     if (anim.mode === 'strike') {
-      poseStrike(shooter, Math.min(1, anim.t / 0.16));
+      poseStrike(anim.kicker, Math.min(1, anim.t / 0.16));
       if (anim.t >= 0.16) {
         anim.mode = 'flight';
         anim.t = 0;
@@ -251,19 +290,20 @@ export function createStage(canvas, hud) {
     if (anim.mode === 'flight' || anim.mode === 'verdict') {
       const ft = Math.min(1, anim.t / FLIGHT_SECONDS);
       if (anim.mode === 'flight') {
-        poseStrike(shooter, 1);
+        poseStrike(anim.kicker, 1);
         ballKit.group.position.lerpVectors(ballFlight.from, ballFlight.to, easeOut(ft));
         ballKit.group.position.y += Math.sin(ft * Math.PI) * 0.12;
         ballKit.ball.rotation.x -= dt * 18;
         const diveP = Math.min(1, ft * (kick.keeper.diveSpeed + 0.35));
-        keeper.group.position.x = lerp(0, kick.keeper.targetX * 0.66, easeOut(diveP));
-        keeper.group.position.y = Math.max(0, kick.keeper.targetY - 1.05) * 0.6 * easeOut(diveP);
-        poseKeeperDive(keeper, easeOut(diveP), Math.sign(kick.keeper.targetX) || 1);
+        anim.keeperActor.group.position.x = lerp(0, kick.keeper.targetX * 0.66, easeOut(diveP));
+        anim.keeperActor.group.position.y = Math.max(0, kick.keeper.targetY - 1.05) * 0.6 * easeOut(diveP);
+        poseKeeperDive(anim.keeperActor, easeOut(diveP), Math.sign(kick.keeper.targetX) || 1);
         if (ft >= 1) {
           anim.mode = 'verdict';
           anim.t = 0;
           if (kick.result === RESULT_GOAL) {
-            stadium.confetti.visible = true;
+            // Confetti rains for the home club's goals, not for Azul's.
+            if (!anim.away) stadium.confetti.visible = true;
             camMode = 'celebrate';
           } else {
             camMode = 'aim';
@@ -279,20 +319,26 @@ export function createStage(canvas, hud) {
       // ball deflects away, a scored ball nestles in the net.
       const vt = anim.t;
       if (kick.result === RESULT_GOAL) {
-        poseCelebrate(shooter, elapsed);
-        goldMates.forEach((mate, i) => poseCelebrate(mate, elapsed + i * 0.4));
+        poseCelebrate(anim.kicker, elapsed);
+        if (anim.away) {
+          // Azul celebrate their goal; the beaten home keeper stays down.
+          azulLine.forEach((player, i) => { if (player !== anim.kicker) poseCelebrate(player, elapsed + i * 0.4); });
+          anim.keeperActor.group.rotation.z = 0.9;
+        } else {
+          goldMates.forEach((mate, i) => poseCelebrate(mate, elapsed + i * 0.4));
+        }
         stadium.bulgeNet(Math.max(0, 1 - vt * 1.1));
         ballKit.group.position.z = Math.max(GOAL_Z - 1.25, ballKit.group.position.z - dt * 0.7);
         ballKit.group.position.y = Math.max(0.11, ballKit.group.position.y - dt * 0.55);
       } else if (kick.result === RESULT_SAVED) {
-        poseIdle(shooter, elapsed);
-        shooter.torso.rotation.x = 0.3;
+        poseIdle(anim.kicker, elapsed);
+        anim.kicker.torso.rotation.x = 0.3;
         ballKit.group.position.x += dt * Math.sign(ballFlight.contact.x || 1) * 3.4;
         ballKit.group.position.y = Math.max(0.11, ballKit.group.position.y + dt * (vt < 0.3 ? 1.6 : -2.6));
         ballKit.group.position.z += dt * 2.2;
       } else {
-        poseIdle(shooter, elapsed);
-        shooter.torso.rotation.x = 0.3;
+        poseIdle(anim.kicker, elapsed);
+        anim.kicker.torso.rotation.x = 0.3;
         ballKit.group.position.z -= dt * 5;
         ballKit.group.position.y += dt * 0.8;
       }
@@ -404,7 +450,8 @@ export function createStage(canvas, hud) {
       }
     }
 
-    holo.visible = !!shooter && (camMode === 'aim' || camMode === 'flight');
+    // The hologram is Azul's keeper's brain — it comes down for Azul's kicks.
+    holo.visible = !!shooter && !anim.away && (camMode === 'aim' || camMode === 'flight');
     if (holo.visible) {
       const pulse = 0.9 + 0.1 * Math.sin(elapsed * 3);
       holo.children.forEach((cell) => { cell.material.opacity = cell.userData.baseOpacity * pulse; });
@@ -429,5 +476,5 @@ export function createStage(canvas, hud) {
     applyCamera(elapsed, true);
   }
 
-  return { beginAim, playKick, stageShot, frame, snapCamera, stadium, ready };
+  return { beginAim, playKick, playAwayKick, stageShot, frame, snapCamera, stadium, ready };
 }

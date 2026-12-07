@@ -10,7 +10,8 @@ import { KEEPER_LEVELS } from './config.js';
  */
 export function stageShotScene(name, stage, hud) {
   if (name === 'play') {
-    // Kicks 1-2 both scored (100 + 125 = streak x2, 2-0); kick 3 is in flight.
+    // Rounds 1-2: the player scored both (100 + 125 = streak x2) and Wallace
+    // denied Azul both times — 2-0, and the round-3 kick is in flight.
     const snap = { home: 2, away: 0, clock: 54, label: 'KICK 3 OF 5' };
     stage.stageShot('play', snap);
     hud.setScore(2, 0, 54, 'KICK 3 OF 5');
@@ -18,12 +19,17 @@ export function stageShotScene(name, stage, hud) {
     hud.setKeeper(KEEPER_LEVELS[1].name, 1);
     hud.setLog([
       'GOAL! Curled inside the far post — +125 pts, streak x2.',
+      'DENIED! Brick Wallace beats Azul\'s strike away.',
       'GOAL! Low and hard to open the scoring — +100 pts.',
+      'DENIED! Wallace reads Azul\'s first kick all the way.',
     ]);
     hud.setHint('');
     return;
   }
   if (name === 'goal') {
+    // Round 1: Ramos saved the opener, Wallace denied Azul. Round 2: both
+    // clubs scored (1-1). Round 3: player scored, Wallace denied Azul (2-1).
+    // The round-4 kick has just gone in for streak x3 — 3-1, Azul yet to kick.
     const snap = { home: 3, away: 1, clock: 72, label: 'KICK 4 OF 5' };
     stage.stageShot('goal', snap);
     hud.setScore(3, 1, 72, 'KICK 4 OF 5');
@@ -32,7 +38,9 @@ export function stageShotScene(name, stage, hud) {
     hud.pinBanner('GOAL! +150 PTS', 'goal');
     hud.setLog([
       'GOAL! Off the underside of the bar — +150 pts, streak x3.',
+      'DENIED! Brick Wallace palms Azul\'s best strike away.',
       'GOAL! Curled inside the far post — +125 pts, streak x2.',
+      'GOAL — AZUL. Their one strike that beat Wallace.',
       'GOAL! Low drive inside the near post — +100 pts.',
       'SAVED! Rookie Ramos guessed right on kick one.',
     ]);
@@ -40,8 +48,9 @@ export function stageShotScene(name, stage, hud) {
     return;
   }
   if (name === 'end') {
-    // Four straight goals (100+125+150+175 = 550, streak x4) then a save:
-    // 4-1 at full time, exactly on the trophy line.
+    // The player scored four straight (100+125+150+175 = 550, streak x4)
+    // before Wembley saved the fifth; Azul converted only one of their five
+    // against Wallace: 4-1 at full time, exactly on the trophy line.
     const snap = { home: 4, away: 1, clock: 90, label: 'FULL TIME' };
     stage.stageShot('end', snap);
     hud.setScore(4, 1, 90, 'FULL TIME');

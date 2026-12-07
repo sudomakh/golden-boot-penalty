@@ -3,7 +3,7 @@
 // into one shootout: aim with the mouse, hold to charge, release to strike.
 // With ?shot=<scene> it stages a screenshot scene instead of playing.
 
-import { AIM_ZONES } from './config.js';
+import { AIM_ZONES, HOME_KEEPER } from './config.js';
 import { createHud } from './hud.js';
 import { createInput } from './input.js';
 import { createStage } from './render.js';
@@ -20,6 +20,7 @@ import {
   keeperLevelForKick,
   kickLabel,
   matchClock,
+  resolveAwayKick,
   resolveKick,
 } from './world.js';
 
@@ -36,12 +37,17 @@ function syncHud() {
   hud.setScore(match.homeScore, match.awayScore, matchClock(match), kickLabel(match));
   hud.setStreak(match.streak);
   const levelIndex = keeperLevelForKick(match.kickIndex);
-  hud.setKeeper(currentKeeper(match).name, levelIndex);
+  // On Azul's turn the card names the home keeper they are shooting at;
+  // on the player's turn it names the Azul keeper guarding the goal.
+  if (match.turn === 'away') hud.setKeeper(HOME_KEEPER.name, levelIndex);
+  else hud.setKeeper(currentKeeper(match).name, levelIndex);
   hud.setLog(match.log);
   stage.stadium.updateLed(
     'GOLDEN BOOT',
     `GBFC ${match.homeScore} — ${match.awayScore} AZUL`,
-    `${matchClock(match)}' · ${kickLabel(match)} · KEEPER READ ${Math.round(currentKeeper(match).readChance * 100)}%`,
+    match.turn === 'away'
+      ? `${matchClock(match)}' · ${kickLabel(match)} · AZUL TO KICK`
+      : `${matchClock(match)}' · ${kickLabel(match)} · KEEPER READ ${Math.round(currentKeeper(match).readChance * 100)}%`,
   );
 }
 
@@ -58,6 +64,63 @@ function nearestZoneIndex(x, y) {
     }
   });
   return best;
+}
+
+/**
+ * After any kick's verdict: advance the match, then either blow the final
+ * whistle, hand the round to Azul for their kick, or reset for the player's
+ * next kick.
+ */
+function afterVerdict() {
+  const wasSuddenDeath = match.suddenDeath;
+  advanceMatch(match);
+  if (match.phase === PHASE_OVER) {
+    stage.stageShot('end', {
+      home: match.homeScore,
+      away: match.awayScore,
+      clock: 90,
+      label: 'FULL TIME',
+    });
+    hud.showEnd({
+      won: match.winner === 'home',
+      trophy: match.trophy,
+      homeScore: match.homeScore,
+      awayScore: match.awayScore,
+      points: match.points,
+      goals: match.goals,
+      bestStreak: match.bestStreak,
+    });
+    syncHud();
+    return;
+  }
+  if (match.turn === 'away') {
+    runAwayKick();
+    return;
+  }
+  stage.beginAim();
+  match.phase = PHASE_AIM;
+  input.setEnabled(true);
+  hud.setHint(match.suddenDeath && !wasSuddenDeath
+    ? 'SUDDEN DEATH — first split pair wins it. Aim, hold, release!'
+    : 'Aim with the mouse — hold to charge, release to strike.');
+  syncHud();
+}
+
+/** Azul's kick in the round: simulated by the rules, animated on the stage. */
+function runAwayKick() {
+  syncHud();
+  hud.setHint(match.suddenDeath
+    ? 'SUDDEN DEATH — Azul step up. Wallace must stand tall!'
+    : 'Azul step up — Wallace guards your goal…');
+  const kick = resolveAwayKick(match);
+  match.phase = 'flight';
+  stage.playAwayKick(kick, (done) => {
+    if (done.result === RESULT_GOAL) hud.showBanner('AZUL GOAL!', 'missed');
+    else if (done.result === RESULT_MISSED) hud.showBanner('WIDE!', 'saved');
+    else hud.showBanner('DENIED!', 'saved');
+    syncHud();
+    window.setTimeout(afterVerdict, 1500);
+  });
 }
 
 const input = createInput(canvas, {
@@ -78,35 +141,7 @@ const input = createInput(canvas, {
       else if (done.result === RESULT_MISSED) hud.showBanner('MISSED!', 'missed');
       else hud.showBanner('SAVED!', 'saved');
       syncHud();
-      window.setTimeout(() => {
-        const wasSuddenDeath = match.suddenDeath;
-        advanceMatch(match);
-        if (match.phase === PHASE_OVER) {
-          stage.stageShot('end', {
-            home: match.homeScore,
-            away: match.awayScore,
-            clock: 90,
-            label: 'FULL TIME',
-          });
-          hud.showEnd({
-            won: match.winner === 'home',
-            trophy: match.trophy,
-            homeScore: match.homeScore,
-            awayScore: match.awayScore,
-            points: match.points,
-            goals: match.goals,
-            bestStreak: match.bestStreak,
-          });
-        } else {
-          stage.beginAim();
-          match.phase = PHASE_AIM;
-          input.setEnabled(true);
-          hud.setHint(match.suddenDeath && !wasSuddenDeath
-            ? 'SUDDEN DEATH — score and the cup is yours. Aim, hold, release!'
-            : 'Aim with the mouse — hold to charge, release to strike.');
-        }
-        syncHud();
-      }, 1500);
+      window.setTimeout(afterVerdict, 1500);
     });
   },
 });

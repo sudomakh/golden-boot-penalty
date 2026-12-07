@@ -27,9 +27,9 @@ export const KEEPER_KIT = {
   skin: 0x6e4525,
 };
 
-/** Regulation shootout length before sudden death can begin. */
+/** Regulation shootout length in rounds (each round: one kick per club). */
 export const REGULATION_KICKS = 5;
-/** Each kick moves the match clock this many minutes; the fifth kick lands on 90'. */
+/** Each round moves the match clock this many minutes; the fifth round lands on 90'. */
 export const MINUTES_PER_KICK = 18;
 /** Points for a goal before the streak multiplier is applied. */
 export const POINTS_PER_GOAL = 100;
@@ -48,6 +48,14 @@ export const KEEPER_LEVELS = [
   { name: 'PRO PIOTR', readChance: 0.5, diveSpeed: 1.0, reach: 1.05 },
   { name: 'WORLD-CLASS WEMBLEY', readChance: 0.72, diveSpeed: 1.2, reach: 1.25 },
 ];
+
+/**
+ * Golden Boot FC's own keeper, who guards the goal when Azul take their
+ * kicks. He plays at the same tier as Azul's keeper in the same round (the
+ * KEEPER_LEVELS ladder), so a shootout — sudden death included — is decided
+ * by the takers, not by one goal being softer to beat.
+ */
+export const HOME_KEEPER = { name: 'BRICK WALLACE' };
 
 /** The nine aim zones of the goal mouth, as fractions of width and height. */
 export const AIM_ZONES = [
