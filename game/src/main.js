@@ -41,7 +41,7 @@ function syncHud() {
   stage.stadium.updateLed(
     'GOLDEN BOOT',
     `GBFC ${match.homeScore} — ${match.awayScore} AZUL`,
-    `${matchClock(match)}' · ${kickLabel(match)}`,
+    `${matchClock(match)}' · ${kickLabel(match)} · KEEPER READ ${Math.round(currentKeeper(match).readChance * 100)}%`,
   );
 }
 

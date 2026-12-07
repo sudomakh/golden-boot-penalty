@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import {
+  AIM_ZONES,
   CLUB_AWAY,
   CLUB_HOME,
   GOAL_HEIGHT,
@@ -47,13 +48,60 @@ export function createStage(canvas, hud) {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 0.85;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.1, 500);
   const stadium = buildStadium(scene);
 
   const ballKit = makeBall();
   scene.add(ballKit.group);
+
+  // The keeper's "brain": a hologram heat grid over the goal mouth during
+  // the aim and flight beats — hot zones are where he expects the shot.
+  const holo = new THREE.Group();
+  {
+    const heat = [0.95, 0.55, 0.95, 0.8, 0.3, 0.8, 0.9, 0.45, 0.9];
+    const cool = new THREE.Color(0x19d3ff);
+    const hot = new THREE.Color(0xff3d8a);
+    heat.forEach((h, i) => {
+      const zone = AIM_ZONES[i];
+      const mat = new THREE.MeshBasicMaterial({
+        color: cool.clone().lerp(hot, h),
+        transparent: true,
+        opacity: 0.13 + h * 0.33,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const cell = new THREE.Mesh(new THREE.PlaneGeometry(GOAL_WIDTH / 3 - 0.07, GOAL_HEIGHT / 3 - 0.07), mat);
+      cell.position.set(zone.x * (GOAL_WIDTH / 2), zone.y * GOAL_HEIGHT, GOAL_Z + 0.07);
+      cell.userData.baseOpacity = mat.opacity;
+      holo.add(cell);
+    });
+  }
+  holo.visible = false;
+  scene.add(holo);
+
+  // A warm spotlight that wakes up wherever the trophy is presented.
+  const trophySpot = new THREE.SpotLight(0xffe9a8, 2.4, 40, 0.46, 0.5, 0);
+  trophySpot.visible = false;
+  scene.add(trophySpot, trophySpot.target);
+
+  function presentTrophy(x, z, scale, rotY) {
+    if (!trophy) return;
+    trophy.visible = true;
+    trophy.scale.setScalar(scale);
+    trophy.position.set(x, 0, z);
+    trophy.rotation.set(0, rotY, 0);
+    trophySpot.visible = true;
+    trophySpot.position.set(x, 7.5, z + 2.2);
+    trophySpot.target.position.set(x, 0.6, z);
+  }
+  function hideTrophy() {
+    if (trophy) trophy.visible = false;
+    trophySpot.visible = false;
+  }
 
   // Actors arrive asynchronously with the GLB assets; until then the stage
   // renders the empty stadium.
@@ -109,22 +157,44 @@ export function createStage(canvas, hud) {
       player.group.position.set(14 + (i % 3) * 2.2, 0, -18 - Math.floor(i / 3) * 2.4);
       player.group.rotation.set(0, -Math.PI / 2, 0);
     });
-    if (trophy) trophy.visible = false;
+    hideTrophy();
+    stadium.bulgeNet(0);
   }
 
   function desiredCamera(elapsed) {
     switch (camMode) {
       case 'title':
-        return { pos: [24, 13, 30], target: [0, 0.5, -14] };
+        // Hero shot: the taker large in the right third, room for the
+        // left-aligned title block, the trophy low in the foreground.
+        return { pos: [0.1, 1.85, 5.8], target: [0.55, 1.0, -1.2], fov: 40 };
       case 'end':
-        return { pos: [Math.sin(elapsed * 0.08) * 30, 12, Math.cos(elapsed * 0.08) * 30 - 10], target: [0, 1, -20] };
+        return { pos: [Math.sin(elapsed * 0.08) * 30, 12, Math.cos(elapsed * 0.08) * 30 - 10], target: [0, 1, -20], fov: 46 };
       case 'celebrate':
-        return { pos: [-5.2, 2.6, SPOT.z + 6.5], target: [0, 1.3, SPOT.z] };
+        return { pos: [-5.2, 2.6, SPOT.z + 6.5], target: [0, 1.3, SPOT.z], fov: 46 };
       case 'flight':
-        return { pos: [3.6, 3.0, -31.0], target: [-0.5, 1.2, GOAL_Z + 3] };
+        return { pos: [3.6, 3.0, -31.0], target: [-0.5, 1.2, GOAL_Z + 3], fov: 42 };
       default:
-        return { pos: [2.7, 2.15, -33.2], target: [-0.3, 1.05, GOAL_Z] };
+        // Aim view: tight enough that the goal fills ~40% of the frame
+        // width, offset so the taker never covers the keeper.
+        return { pos: [3.3, 2.45, -34.4], target: [-0.55, 1.0, GOAL_Z], fov: 38 };
     }
+  }
+
+  function applyCamera(elapsed, snap) {
+    const want = desiredCamera(elapsed);
+    const fov = want.fov || 46;
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+    if (snap) {
+      camera.position.set(want.pos[0], want.pos[1], want.pos[2]);
+    } else {
+      camGoal.pos.set(want.pos[0], want.pos[1], want.pos[2]);
+      const damp = frozen ? 1 : camMode === 'flight' ? 0.35 : 0.06;
+      camera.position.lerp(camGoal.pos, damp);
+    }
+    camera.lookAt(want.target[0], want.target[1], want.target[2]);
   }
 
   /** Reset everyone for the next kick and return the camera to the aim view. */
@@ -211,6 +281,7 @@ export function createStage(canvas, hud) {
       if (kick.result === RESULT_GOAL) {
         poseCelebrate(shooter, elapsed);
         goldMates.forEach((mate, i) => poseCelebrate(mate, elapsed + i * 0.4));
+        stadium.bulgeNet(Math.max(0, 1 - vt * 1.1));
         ballKit.group.position.z = Math.max(GOAL_Z - 1.25, ballKit.group.position.z - dt * 0.7);
         ballKit.group.position.y = Math.max(0.11, ballKit.group.position.y - dt * 0.55);
       } else if (kick.result === RESULT_SAVED) {
@@ -241,29 +312,28 @@ export function createStage(canvas, hud) {
     frozen = true;
     anim.mode = 'idle';
     anim.kick = null;
-    stadium.updateLed('GOLDEN BOOT', `GBFC ${snap.home} — ${snap.away} AZUL`, `${snap.clock}' · ${snap.label}`);
-    if (trophy) trophy.visible = false;
+    if (name === 'title') stadium.updateLed('GOLDEN BOOT', 'PENALTY NIGHTS', 'NIGHT LEAGUE FINAL');
+    else stadium.updateLed('GOLDEN BOOT', `GBFC ${snap.home} — ${snap.away} AZUL`, `${snap.clock}' · ${snap.label}`);
+    hideTrophy();
+    stadium.bulgeNet(0);
     if (name === 'title') {
+      // Hero staging: taker large in the right third, ball at his feet, the
+      // trophy spotlit low in the foreground, both squads as a backdrop.
       camMode = 'title';
+      shooter.group.position.set(2.1, 0, -0.9);
+      shooter.group.rotation.set(0, -0.4, 0);
+      ballKit.group.position.set(1.45, 0.11, 0.15);
+      keeper.group.position.set(4.8, 0, -3.6);
+      keeper.group.rotation.set(0, 0.9, 0);
       goldMates.forEach((mate, i) => {
-        mate.group.position.set(-4 + i * 2.1, 0, -2);
-        mate.group.rotation.set(0, 0.5, 0);
+        mate.group.position.set(-5.5 + i * 2.0, 0, -9.5);
+        mate.group.rotation.set(0, 0.35, 0);
       });
-      shooter.group.position.set(-6.2, 0, -2);
-      shooter.group.rotation.set(0, 0.5, 0);
       azulLine.forEach((player, i) => {
-        player.group.position.set(1.5 + i * 2.1, 0, 2.5);
-        player.group.rotation.set(0, Math.PI - 0.5, 0);
+        player.group.position.set(-4.5 + i * 2.0, 0, -12.5);
+        player.group.rotation.set(0, Math.PI - 0.35, 0);
       });
-      keeper.group.position.set(12, 0, 2.5);
-      keeper.group.rotation.set(0, Math.PI - 0.5, 0);
-      ballKit.group.position.set(0, 0.11, 0);
-      if (trophy) {
-        trophy.visible = true;
-        trophy.scale.setScalar(2.4);
-        trophy.position.set(0, 0, 0.4);
-        trophy.rotation.set(0, 0.7, 0);
-      }
+      // No trophy on the title hero — it belongs to the win screen.
       return;
     }
     placeForAim();
@@ -290,6 +360,7 @@ export function createStage(canvas, hud) {
       poseCelebrate(shooter, 1.2);
       goldMates.forEach((mate, i) => poseCelebrate(mate, 1.2 + i * 0.4));
       ballKit.group.position.set(-2.95, 0.32, GOAL_Z - 0.85);
+      stadium.bulgeNet(0.8);
       stadium.confetti.visible = true;
       keeper.group.position.set(-1.8, 0, GOAL_Z + 0.3);
       keeper.group.rotation.z = 0.9;
@@ -309,12 +380,7 @@ export function createStage(canvas, hud) {
     shooter.group.position.set(0.4, 0, -6);
     keeper.group.position.set(-0.8, 0, -6);
     ballKit.group.position.set(0, 0.11, -6.8);
-    if (trophy) {
-      trophy.visible = true;
-      trophy.scale.setScalar(2.6);
-      trophy.position.set(2.6, 0, -5.2);
-      trophy.rotation.set(0, -0.6, 0);
-    }
+    presentTrophy(2.6, -5.2, 2.6, -0.6);
   }
 
   const aimVector = new THREE.Vector3();
@@ -338,12 +404,13 @@ export function createStage(canvas, hud) {
       }
     }
 
-    const want = desiredCamera(elapsed);
-    camGoal.pos.set(want.pos[0], want.pos[1], want.pos[2]);
-    camGoal.target.set(want.target[0], want.target[1], want.target[2]);
-    const damp = frozen ? 1 : camMode === 'flight' ? 0.35 : 0.06;
-    camera.position.lerp(camGoal.pos, damp);
-    camera.lookAt(camGoal.target);
+    holo.visible = !!shooter && (camMode === 'aim' || camMode === 'flight');
+    if (holo.visible) {
+      const pulse = 0.9 + 0.1 * Math.sin(elapsed * 3);
+      holo.children.forEach((cell) => { cell.material.opacity = cell.userData.baseOpacity * pulse; });
+    }
+    if (trophy && trophy.visible && camMode === 'end') trophy.rotation.y += dt * 0.6;
+    applyCamera(elapsed, false);
 
     if (aim && aim.visible) {
       aimVector.set(aim.x, aim.y, GOAL_Z);
@@ -359,9 +426,7 @@ export function createStage(canvas, hud) {
 
   /** Snap the camera straight to a mode's viewpoint (used by screenshots). */
   function snapCamera(elapsed) {
-    const want = desiredCamera(elapsed);
-    camera.position.set(want.pos[0], want.pos[1], want.pos[2]);
-    camera.lookAt(want.target[0], want.target[1], want.target[2]);
+    applyCamera(elapsed, true);
   }
 
   return { beginAim, playKick, stageShot, frame, snapCamera, stadium, ready };

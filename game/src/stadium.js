@@ -28,8 +28,18 @@ export function createPitchTexture() {
     const sx = w / PITCH_WIDTH;
     const sz = h / PITCH_LENGTH;
     for (let i = 0; i < 16; i += 1) {
-      ctx.fillStyle = i % 2 ? '#2e8f3e' : '#35a047';
+      ctx.fillStyle = i % 2 ? '#1d6a2e' : '#226f31';
       ctx.fillRect(0, (h / 16) * i, w, h / 16 + 1);
+    }
+    // Mow-wear noise so the turf reads as grass, not neon plastic.
+    let ns = 987654321;
+    const nrnd = () => {
+      ns = (ns * 1103515245 + 12345) & 0x7fffffff;
+      return ns / 0x7fffffff;
+    };
+    for (let i = 0; i < 9000; i += 1) {
+      ctx.fillStyle = nrnd() > 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,220,0.045)';
+      ctx.fillRect(nrnd() * w, nrnd() * h, 2.2, 3.2);
     }
     ctx.strokeStyle = 'rgba(255,255,255,0.92)';
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
@@ -57,21 +67,39 @@ export function createPitchTexture() {
   });
 }
 
-/** A stand full of supporters: thousands of coloured dots, some lit phones. */
+/**
+ * A stand full of supporters, organised in club-colour blocks (gold home
+ * sections, blue away sections, mixed neutrals) rather than random noise,
+ * with a scatter of lit phones on top.
+ */
 export function createCrowdTexture(seedHue) {
   const texture = canvasTexture(1024, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#141a26';
+    ctx.fillStyle = '#10141f';
     ctx.fillRect(0, 0, w, h);
     let s = 1234567 + seedHue * 999;
     const rnd = () => {
       s = (s * 1103515245 + 12345) & 0x7fffffff;
       return s / 0x7fffffff;
     };
-    const palette = ['#d94f30', '#f2c230', '#3f6fd9', '#e8e8ec', '#37b24d', '#c2255c', '#f08c00'];
-    for (let i = 0; i < 15000; i += 1) {
-      ctx.fillStyle = palette[Math.floor(rnd() * palette.length)];
-      ctx.globalAlpha = 0.35 + rnd() * 0.6;
-      ctx.fillRect(rnd() * w, rnd() * h, 2.4, 3.2);
+    const families = [
+      ['#f2c230', '#d9a41c', '#ffe066', '#b8860b'], // GBFC gold
+      ['#3f6fd9', '#2456e6', '#6f9bf0', '#1a3f9e'], // AZUL blue
+      ['#e8e8ec', '#c9ccd4', '#9aa0ac', '#f5f7fa'], // neutrals
+      ['#f2c230', '#3f6fd9', '#e8e8ec', '#37b24d'], // mixed
+    ];
+    const cols = 6;
+    const rows = 3;
+    const bw = w / cols;
+    const bh = h / rows;
+    for (let by = 0; by < rows; by += 1) {
+      for (let bx = 0; bx < cols; bx += 1) {
+        const family = families[Math.floor(rnd() * families.length)];
+        for (let i = 0; i < 850; i += 1) {
+          ctx.fillStyle = family[Math.floor(rnd() * family.length)];
+          ctx.globalAlpha = 0.4 + rnd() * 0.6;
+          ctx.fillRect(bx * bw + rnd() * bw, by * bh + rnd() * bh, 2.4, 3.2);
+        }
+      }
     }
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#fff7d6';
@@ -127,6 +155,7 @@ export function buildGoal(netTexture) {
   back.position.set(0, GOAL_HEIGHT / 2, -1.6);
   back.rotation.x = 0.18;
   goal.add(back);
+  goal.userData.netBack = back;
   for (const side of [-1, 1]) {
     const sideNet = new THREE.Mesh(new THREE.PlaneGeometry(1.6, GOAL_HEIGHT), netMaterial);
     sideNet.position.set(side * GOAL_WIDTH / 2, GOAL_HEIGHT / 2, -0.8);
@@ -199,7 +228,7 @@ export function buildStadium(scene) {
   scene.add(pitch);
   const surround = new THREE.Mesh(
     new THREE.PlaneGeometry(400, 400),
-    new THREE.MeshStandardMaterial({ color: 0x1d5c2a, roughness: 1 }),
+    new THREE.MeshStandardMaterial({ color: 0x14401f, roughness: 1 }),
   );
   surround.rotation.x = -Math.PI / 2;
   surround.position.y = -0.05;
@@ -300,7 +329,7 @@ export function buildStadium(scene) {
 
   // Lighting: cool ambient, a warm shadow-casting key light, two pitch spots
   // and a magenta rim from behind the goal for night-match colour contrast.
-  scene.add(new THREE.AmbientLight(0x8fb4ff, 0.7));
+  scene.add(new THREE.AmbientLight(0x8fb4ff, 0.45));
   const key = new THREE.DirectionalLight(0xfff1cf, 1.7);
   key.position.set(30, 50, -20);
   key.castShadow = true;
@@ -313,7 +342,7 @@ export function buildStadium(scene) {
   key.shadow.camera.far = 180;
   key.shadow.bias = -0.0004;
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0xff3d8a, 0.55);
+  const rim = new THREE.DirectionalLight(0x6fb7ff, 0.6);
   rim.position.set(-18, 14, -70);
   scene.add(rim);
   for (const x of [-30, 30]) {
@@ -343,8 +372,16 @@ export function buildStadium(scene) {
   confetti.visible = false;
   scene.add(confetti);
 
+  // The near goal's back net bulges when a shot hits it (k = 0..1).
+  const netBack = nearGoal.userData.netBack;
+  function bulgeNet(k) {
+    netBack.position.z = -1.6 - 0.38 * k;
+    netBack.rotation.x = 0.18 + 0.22 * k;
+  }
+
   return {
     updateLed,
+    bulgeNet,
     confetti,
     rainConfetti(dt) {
       if (!confetti.visible) return;

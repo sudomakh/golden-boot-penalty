@@ -26,6 +26,16 @@ export function createHud() {
   const endScreen = el('endScreen');
   let bannerTimer = 0;
 
+  /** "GOAL! +150 PTS" renders as a huge verdict word over a smaller points line. */
+  function renderBanner(text) {
+    const split = text.indexOf(' +');
+    if (split === -1) {
+      banner.textContent = text;
+    } else {
+      banner.innerHTML = `${text.slice(0, split)}<span class="pts">+${text.slice(split + 2)}</span>`;
+    }
+  }
+
   return {
     /** Refresh the scorebug from match state. */
     setScore(home, away, clockMinutes, label) {
@@ -60,7 +70,7 @@ export function createHud() {
     },
     /** Flash a big centre banner: GOAL!, SAVED!, SUDDEN DEATH… */
     showBanner(text, kind) {
-      banner.textContent = text;
+      renderBanner(text);
       banner.className = `show ${kind || ''}`;
       window.clearTimeout(bannerTimer);
       bannerTimer = window.setTimeout(() => banner.classList.remove('show'), 1500);
@@ -68,12 +78,14 @@ export function createHud() {
     /** Pin a banner on screen with no fade (staged screenshot scenes). */
     pinBanner(text, kind) {
       window.clearTimeout(bannerTimer);
-      banner.textContent = text;
+      renderBanner(text);
       banner.className = `show ${kind || ''}`;
     },
-    /** The match log ticker: newest line first. */
+    /** The match log as one broadcast lower-third: the latest line only. */
     setLog(lines) {
-      ticker.innerHTML = lines.map((line) => `<div>${line}</div>`).join('');
+      ticker.innerHTML = lines.length
+        ? `<div><span class="tag">PENALTY NIGHTS</span>${lines[0]}</div>`
+        : '';
     },
     /** One-line instruction under the action. */
     setHint(text) {
@@ -81,11 +93,14 @@ export function createHud() {
     },
     showTitle(visible) {
       titleScreen.classList.toggle('show', visible);
+      document.body.classList.toggle('title-on', visible);
     },
     /** Full-time screen with the shootout breakdown. */
     showEnd({ won, trophy, homeScore, awayScore, points, goals, bestStreak }) {
       el('endTitle').textContent = trophy ? 'GOLDEN BOOT CHAMPIONS!' : won ? 'SHOOTOUT WON!' : 'FULL TIME — AZUL TAKE IT';
-      el('endScore').textContent = `GBFC ${homeScore} — ${awayScore} AZUL`;
+      // The score lives in the scorebug and on the LED board; the end screen
+      // shows the breakdown only, no third copy of the score.
+      el('endScore').textContent = '';
       el('endBreakdown').innerHTML = [
         `<div><span>Match points</span><b>${points}</b></div>`,
         `<div><span>Goals scored</span><b>${goals}</b></div>`,

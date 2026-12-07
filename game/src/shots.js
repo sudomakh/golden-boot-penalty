@@ -10,14 +10,14 @@ import { KEEPER_LEVELS } from './config.js';
  */
 export function stageShotScene(name, stage, hud) {
   if (name === 'play') {
-    const snap = { home: 2, away: 1, clock: 54, label: 'KICK 3 OF 5' };
+    // Kicks 1-2 both scored (100 + 125 = streak x2, 2-0); kick 3 is in flight.
+    const snap = { home: 2, away: 0, clock: 54, label: 'KICK 3 OF 5' };
     stage.stageShot('play', snap);
-    hud.setScore(2, 1, 54, 'KICK 3 OF 5');
+    hud.setScore(2, 0, 54, 'KICK 3 OF 5');
     hud.setStreak(2);
     hud.setKeeper(KEEPER_LEVELS[1].name, 1);
     hud.setLog([
       'GOAL! Curled inside the far post — +125 pts, streak x2.',
-      'SAVED! Rookie Ramos guessed right on kick one.',
       'GOAL! Low and hard to open the scoring — +100 pts.',
     ]);
     hud.setHint('');
@@ -33,19 +33,22 @@ export function stageShotScene(name, stage, hud) {
     hud.setLog([
       'GOAL! Off the underside of the bar — +150 pts, streak x3.',
       'GOAL! Curled inside the far post — +125 pts, streak x2.',
+      'GOAL! Low drive inside the near post — +100 pts.',
       'SAVED! Rookie Ramos guessed right on kick one.',
     ]);
     hud.setHint('');
     return;
   }
   if (name === 'end') {
-    const snap = { home: 4, away: 2, clock: 90, label: 'FULL TIME' };
+    // Four straight goals (100+125+150+175 = 550, streak x4) then a save:
+    // 4-1 at full time, exactly on the trophy line.
+    const snap = { home: 4, away: 1, clock: 90, label: 'FULL TIME' };
     stage.stageShot('end', snap);
-    hud.setScore(4, 2, 90, 'FULL TIME');
+    hud.setScore(4, 1, 90, 'FULL TIME');
     hud.setStreak(0);
     hud.setKeeper(KEEPER_LEVELS[2].name, 2);
-    hud.showEnd({ won: true, trophy: true, homeScore: 4, awayScore: 2, points: 650, goals: 4, bestStreak: 4 });
-    hud.setLog(['FULL TIME: Golden Boot FC take the shootout 4–2!']);
+    hud.showEnd({ won: true, trophy: true, homeScore: 4, awayScore: 1, points: 550, goals: 4, bestStreak: 4 });
+    hud.setLog(['FULL TIME: Golden Boot FC take the shootout 4–1!']);
     hud.setHint('');
     return;
   }
